@@ -1,12 +1,3 @@
-"""
-Pipeline for every URL:
-   Get message from telegram group  →  Selenium 
-   Send text to Groq (free, Llama-3)  →  JSON with title/location/description/requirements
-   Save to PostgreSQL
-
-
-"""
-
 import os
 import re
 import json
@@ -65,7 +56,7 @@ conn = psycopg2.connect(
 cur = conn.cursor()
 
 
-#build of postgrsql tables in db (when you download posgrase you ccan do in the pgadmin4)
+#build of postgrsql tables in db
 cur.execute("""
 CREATE TABLE IF NOT EXISTS messages (
     message_id BIGINT PRIMARY KEY,
@@ -224,10 +215,7 @@ def _dismiss_cookie_popup(driver) -> None:
  
  
 def _text_from_selenium(url: str) -> str | None:
-    """
-    Renders the page in Chrome, strips noise, returns clean plain text.
-    Used for any site not covered by an ATS API above.
-    """
+   
     print(f"  → Selenium render")
     try:
         driver = get_driver()
@@ -272,24 +260,21 @@ Rules:
 """
  
 def _repair_and_parse(raw: str) -> dict | None:
-    """
-    Try multiple strategies to parse JSON that the LLM may have
-    returned with minor formatting errors.
-    """
+   
     # Strategy 1: direct parse
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
         pass
  
-    # Strategy 2: json-repair library (handles trailing commas, unescaped chars, etc.)
+    # Strategy 2: json-repair library 
     try:
         from json_repair import repair_json
         return json.loads(repair_json(raw))
     except Exception:
         pass
  
-    # Strategy 3: regex extraction — pull each field individually as last resort
+    # Strategy 3: regex extraction 
     result = {}
     for field in ("title", "location", "description", "requirements"):
         # Match  "field": "value"  or  "field": null
@@ -306,7 +291,6 @@ def _repair_and_parse(raw: str) -> dict | None:
 def extract_with_llm(page_text: str) -> tuple[str, str, str, str]:
     """
     Send page_text to Groq and return (title, location, description, requirements).
-    Falls back to (None, None, None, None) on any error.
     """
     try:
         response = groq_client.chat.completions.create(
@@ -319,8 +303,6 @@ def extract_with_llm(page_text: str) -> tuple[str, str, str, str]:
             max_tokens=600,
         )
         raw = response.choices[0].message.content.strip()
- 
-        # Strip accidental markdown fences
         raw = re.sub(r"^```(?:json)?\s*", "", raw)
         raw = re.sub(r"\s*```$",          "", raw)
  
@@ -347,8 +329,7 @@ def _smart_trim(text: str, max_chars: int = 4000) -> str:
     
     if len(text) <= max_chars:
         return text
- 
-    # Markers that typically appear just before the real job content starts
+
     content_markers = [
         "job description", "about the role", "about this role",
         "what you'll do", "what you will do", "responsibilities",
@@ -363,14 +344,13 @@ def _smart_trim(text: str, max_chars: int = 4000) -> str:
         idx = lower.find(marker)
         if 0 < idx < earliest:
             earliest = idx
- 
-    # If we found a content marker, start from a bit before it
+
     if earliest < len(text):
         start = max(0, earliest - 200)
         chunk = text[start: start + max_chars]
         return chunk
  
-    # Fallback: just take the first max_chars
+
     return text[:max_chars]
  
  
@@ -403,8 +383,7 @@ async def main():
  
             for link in links:
                 link = link.rstrip(").,")
-                link = re.sub(r"(\?|&)utm_[^&]+", "", link)   # strip tracking params
- 
+                link = re.sub(r"(\?|&)utm_[^&]+", "", link)  
                 if link in found_links:
                     continue
                 found_links.add(link)
@@ -417,14 +396,14 @@ async def main():
                 print(f"  desc:     {(description or '')[:100]}")
                 print(f"  req:      {(requirements or '')[:100]}")
  
-                # ── Save message ──
+             
                 cur.execute("""
                     INSERT INTO messages (message_id, date, text, link)
                     VALUES (%s, %s, %s, %s)
                     ON CONFLICT (message_id) DO NOTHING
                 """, (message.id, message.date, msg_text, link))
  
-                # ── Save job — update if we already have a row with null data ──
+           
                 cur.execute("""
                     INSERT INTO jobs
                         (telegram_message_id, url, title, location, description, requirements)
